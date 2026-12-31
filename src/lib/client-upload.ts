@@ -26,12 +26,12 @@ function xhrPutFile(
         onProgress?.(100);
         resolve();
       } else {
-        reject(new Error(`Direct R2 upload failed (${xhr.status})`));
+        reject(new Error(`Direct upload failed (${xhr.status}).`));
       }
     };
 
     xhr.onerror = () => {
-      reject(new Error('Direct R2 upload blocked (likely bucket CORS).'));
+      reject(new Error('Direct upload was blocked by storage policy.'));
     };
 
     xhr.send(file);
@@ -134,7 +134,7 @@ export async function uploadFileWithFallback<T>(opts: {
 
     return { item: confirmData.item, method: 'direct' };
   } catch (directErr) {
-    // Fallback to server-proxied upload for files <= 4 MB when R2 CORS isn't configured
+    // Fallback to server-proxied upload for files <= 4 MB when direct upload fails
     if (file.size <= SERVER_UPLOAD_MAX_BYTES) {
       onProgress?.(0);
       const fd = new FormData();

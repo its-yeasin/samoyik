@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import type { Filter } from 'mongodb';
 import { NextResponse } from 'next/server';
 import { escapeRegex, getCollections, type ItemDoc } from '@/db';
@@ -11,21 +12,26 @@ export async function GET(req: Request) {
       return jsonError('Unauthorized. Please sign in.', 401);
     }
 
-    // Best-effort lazy purge of expired items for this user
-    try {
-      await purgeExpiredItems(user.id);
-    } catch (purgeErr) {
-      console.warn('[items] lazy purge skipped:', getErrorMessage(purgeErr));
-    }
+    // Purge expired items in the background so vault listing stays snappy
+    waitUntil(
+      purgeExpiredItems(user.id).catch((purgeErr) => {
+        console.warn('[items] background purge skipped:', getErrorMessage(purgeErr));
+      }),
+    );
 
     const { searchParams } = new URL(req.url);
     const q = searchParams.get('q')?.trim() ?? '';
     const kind = searchParams.get('kind')?.trim() ?? 'all';
 
     const { items } = await getCollections();
+    const now = new Date();
+    const activeFilter: Filter<ItemDoc> = {
+      userId: user.id,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    };
 
     const allUserRows = await items
-      .find({ userId: user.id })
+      .find(activeFilter)
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -35,15 +41,15 @@ export async function GET(req: Request) {
 
     let filteredRows = allUserRows;
     if (q || kind === 'file' || kind === 'text') {
-      const filter: Filter<ItemDoc> = { userId: user.id };
+      const andClauses: Filter<ItemDoc>[] = [activeFilter];
       if (kind === 'file' || kind === 'text') {
-        filter.kind = kind;
+        andClauses.push({ kind });
       }
       if (q) {
         const regex = new RegExp(escapeRegex(q), 'i');
-        filter.$or = [{ displayName: regex }, { textPreview: regex }];
+        andClauses.push({ $or: [{ displayName: regex }, { textPreview: regex }] });
       }
-      filteredRows = await items.find(filter).sort({ createdAt: -1 }).toArray();
+      filteredRows = await items.find({ $and: andClauses }).sort({ createdAt: -1 }).toArray();
     }
 
     return NextResponse.json({

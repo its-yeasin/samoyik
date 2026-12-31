@@ -130,6 +130,6 @@ export async function DELETE(
     });
   } catch (err) {
     console.error('[DELETE /api/admin/users/[id]]', err);
-    return jsonError(getErrorMessage(err, 'Failed to delete user and their R2 files.'), 500);
+    return jsonError(getErrorMessage(err, 'Failed to delete user and their stored files.'), 500);
   }
 }

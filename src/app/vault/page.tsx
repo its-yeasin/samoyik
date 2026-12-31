@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import { redirect } from 'next/navigation';
 import { VaultWorkspace } from '@/components/VaultWorkspace';
 import { getCollections } from '@/db';
@@ -13,18 +14,23 @@ export default async function VaultPage() {
     redirect('/');
   }
 
-  try {
-    await purgeExpiredItems(user.id);
-  } catch {
-    // Non-fatal during initial page render
-  }
+  // Trigger expired item cleanup in the background so navigation stays instant
+  waitUntil(
+    purgeExpiredItems(user.id).catch((err) => {
+      console.warn('[vault] background purge skipped:', err);
+    }),
+  );
 
+  const now = new Date();
   const [{ items }, retentionSettings] = await Promise.all([
     getCollections(),
     getAppSettings(),
   ]);
   const rows = await items
-    .find({ userId: user.id })
+    .find({
+      userId: user.id,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    })
     .sort({ createdAt: -1 })
     .toArray();
 

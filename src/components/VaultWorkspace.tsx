@@ -16,7 +16,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { uploadFileWithFallback } from '@/lib/client-upload';
 import type { RetentionSettingsDTO, UserDTO, VaultItemDTO } from '@/lib/types';
@@ -28,6 +28,7 @@ import {
   getFileStamp,
 } from '@/lib/validation';
 import { BrandMark } from './BrandMark';
+import { useToast } from './ToastProvider';
 
 interface VaultStats {
   count: number;
@@ -68,13 +69,15 @@ export function VaultWorkspace({
   initialStats: VaultStats;
   retentionSettings: RetentionSettingsDTO;
 }) {
-  const router = useRouter();
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const defaultRetentionLabel = formatRetentionLabel(retentionSettings.defaultRetentionMinutes);
 
   const [items, setItems] = useState<VaultItemDTO[]>(initialItems);
   const [stats, setStats] = useState<VaultStats>(initialStats);
   const [loadingList, setLoadingList] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | 'file' | 'text'>('all');
@@ -103,16 +106,6 @@ export function VaultWorkspace({
   // Mobile composer tab
   const [mobileTab, setMobileTab] = useState<'file' | 'text'>('file');
 
-  // Toast
-  const [toast, setToast] = useState<{ kind: 'ok' | 'error'; msg: string } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showToast = useCallback((kind: 'ok' | 'error', msg: string) => {
-    setToast({ kind, msg });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
-  }, []);
-
   const fetchItems = useCallback(
     async (opts?: { q?: string; kind?: 'all' | 'file' | 'text' }) => {
       const q = opts?.q ?? search;
@@ -124,28 +117,28 @@ export function VaultWorkspace({
         if (kind !== 'all') params.set('kind', kind);
         const res = await fetch(`/api/items?${params.toString()}`);
         if (res.status === 401) {
-          router.push('/');
-          router.refresh();
+          toast.error('Your session has expired. Please sign in again.');
+          window.location.assign('/');
           return;
         }
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => ({}))) as {
           items?: VaultItemDTO[];
           stats?: VaultStats;
           error?: string;
         };
         if (!res.ok) {
-          showToast('error', data.error || 'Could not refresh vault.');
+          toast.error(data.error || 'Could not refresh vault.');
           return;
         }
         setItems(data.items ?? []);
         if (data.stats) setStats(data.stats);
       } catch {
-        showToast('error', 'Network error while loading vault.');
+        toast.error('Network error while loading vault.');
       } finally {
         setLoadingList(false);
       }
     },
-    [search, kindFilter, router, showToast],
+    [search, kindFilter, toast],
   );
 
   // Debounced search & kind filter reload
@@ -203,15 +196,14 @@ export function VaultWorkspace({
               t.id === taskId ? { ...t, status: 'error', error: message } : t,
             ),
           );
-          showToast('error', `${file.name}: ${message}`);
+          toast.error(`${file.name}: ${message}`);
         }
       }),
     );
 
     if (successCount > 0) {
-      showToast(
-        'ok',
-        `Uploaded ${successCount} file${successCount === 1 ? '' : 's'} to R2.`,
+      toast.success(
+        `Uploaded ${successCount} file${successCount === 1 ? '' : 's'}.`,
       );
       await fetchItems();
       setTimeout(() => {
@@ -222,8 +214,9 @@ export function VaultWorkspace({
 
   async function handleTextSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (savingText) return;
     if (!textContent.trim() && textContent.length === 0) {
-      showToast('error', 'Enter some text to save.');
+      toast.error('Enter some text to save.');
       return;
     }
 
@@ -243,16 +236,16 @@ export function VaultWorkspace({
         item?: VaultItemDTO;
       };
       if (!res.ok) {
-        showToast('error', data.error || 'Could not save text note.');
+        toast.error(data.error || 'Could not save text note.');
         return;
       }
 
       setTextTitle('');
       setTextContent('');
-      showToast('ok', `Saved "${data.item?.displayName ?? 'note'}" to R2.`);
+      toast.success(`Saved "${data.item?.displayName ?? 'note'}".`);
       await fetchItems();
     } catch {
-      showToast('error', 'Network error while saving text.');
+      toast.error('Network error while saving text.');
     } finally {
       setSavingText(false);
     }
@@ -264,19 +257,51 @@ export function VaultWorkspace({
       const res = await fetch(`/api/items/${item.id}`, { method: 'DELETE' });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        showToast('error', data.error || 'Failed to delete from R2.');
+        toast.error(data.error || 'Failed to delete item.');
         return;
       }
       setConfirmDeleteId(null);
       if (previewItem?.id === item.id) {
         setPreviewItem(null);
       }
-      showToast('ok', `Permanently removed "${item.displayName}" from R2.`);
+      toast.success(`Permanently removed "${item.displayName}".`);
       await fetchItems();
     } catch {
-      showToast('error', 'Network error while removing item.');
+      toast.error('Network error while removing item.');
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleDownload(item: VaultItemDTO) {
+    setDownloadingId(item.id);
+    try {
+      const res = await fetch(`/api/items/${item.id}/download?mode=url`);
+      const data = (await res.json().catch(() => ({}))) as {
+        url?: string;
+        filename?: string;
+        error?: string;
+      };
+      if (res.status === 401) {
+        toast.error('Your session has expired. Please sign in again.');
+        window.location.assign('/');
+        return;
+      }
+      if (!res.ok || !data.url) {
+        toast.error(data.error || 'Could not start download.');
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = data.url;
+      link.download = data.filename || item.displayName;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      toast.error('Network error while preparing download.');
+    } finally {
+      setDownloadingId((curr) => (curr === item.id ? null : curr));
     }
   }
 
@@ -291,13 +316,13 @@ export function VaultWorkspace({
         error?: string;
       };
       if (!res.ok) {
-        showToast('error', data.error || 'Could not load text content.');
+        toast.error(data.error || 'Could not load text content.');
         setPreviewItem(null);
         return;
       }
       setPreviewContent(data.content ?? '');
     } catch {
-      showToast('error', 'Network error while loading text content.');
+      toast.error('Network error while loading text content.');
       setPreviewItem(null);
     } finally {
       setPreviewLoading(false);
@@ -308,17 +333,28 @@ export function VaultWorkspace({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
-      showToast('ok', 'Copied text to clipboard.');
+      toast.success('Copied text to clipboard.');
       setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
     } catch {
-      showToast('error', 'Could not copy to clipboard.');
+      toast.error('Could not copy to clipboard.');
     }
   }
 
   async function handleLogout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    router.push('/');
-    router.refresh();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const res = await fetch('/api/auth/logout', { method: 'POST' });
+      if (!res.ok) {
+        toast.error('Could not sign out. Please try again.');
+        setLoggingOut(false);
+        return;
+      }
+      window.location.assign('/');
+    } catch {
+      toast.error('Network error while signing out.');
+      setLoggingOut(false);
+    }
   }
 
   const textByteSize = new TextEncoder().encode(textContent).byteLength;
@@ -328,7 +364,7 @@ export function VaultWorkspace({
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b-2 border-[#1E1D1B] bg-[#FDFBF7]/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <BrandMark compact />
+          <BrandMark compact href="/vault" />
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <div className="hidden items-center gap-2 border border-[#1E1D1B] bg-[#EFECE4] px-3 py-1 font-mono text-xs font-semibold text-[#141413] sm:inline-flex">
@@ -344,11 +380,16 @@ export function VaultWorkspace({
 
             <button
               type="button"
-              onClick={handleLogout}
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
               className="vault-btn-sm inline-flex cursor-pointer items-center gap-1.5 bg-[#FDFBF7] px-3 py-1 font-mono text-xs font-bold text-[#141413] hover:bg-[#EFECE4]"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              {loggingOut ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">{loggingOut ? 'Signing Out…' : 'Sign Out'}</span>
             </button>
           </div>
         </div>
@@ -474,7 +515,7 @@ export function VaultWorkspace({
                 Drop files here or click to browse
               </p>
               <p className="mt-1 font-mono text-[11px] text-[#5C5953]">
-                Direct to Cloudflare R2 · Multiple files supported
+                Fast direct upload · Multiple files supported
               </p>
             </div>
 
@@ -596,7 +637,7 @@ export function VaultWorkspace({
                     Saving…
                   </>
                 ) : (
-                  'Save Text to R2'
+                  'Save Text'
                 )}
               </button>
             </div>
@@ -609,7 +650,7 @@ export function VaultWorkspace({
             <div>
               <h2 className="font-display text-xl font-bold text-[#141413]">Your Vault</h2>
               <p className="font-mono text-[11px] text-[#5C5953]">
-                All items are downloadable and permanently deleted from R2 when removed.
+                All items are downloadable and permanently deleted when removed.
               </p>
             </div>
 
@@ -664,7 +705,7 @@ export function VaultWorkspace({
               <p className="mx-auto mt-1 max-w-sm text-xs text-[#5C5953]">
                 {search || kindFilter !== 'all'
                   ? 'Try clearing your search or switching the filter.'
-                  : 'Upload a file or paste text above to stash it safely in Cloudflare R2.'}
+                  : 'Upload a file or paste text above to stash it safely in your vault.'}
               </p>
             </div>
           ) : (
@@ -736,13 +777,19 @@ export function VaultWorkspace({
                     {/* Actions */}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#D6D0C4] pt-3">
                       <div className="flex items-center gap-1.5">
-                        <a
-                          href={`/api/items/${item.id}/download`}
-                          className="vault-btn-sm inline-flex items-center gap-1.5 bg-[#FDFBF7] px-2.5 py-1 font-mono text-[11px] font-bold text-[#141413] hover:bg-[#EFECE4]"
+                        <button
+                          type="button"
+                          disabled={downloadingId === item.id}
+                          onClick={() => void handleDownload(item)}
+                          className="vault-btn-sm inline-flex cursor-pointer items-center gap-1.5 bg-[#FDFBF7] px-2.5 py-1 font-mono text-[11px] font-bold text-[#141413] hover:bg-[#EFECE4]"
                         >
-                          <Download className="h-3.5 w-3.5" />
+                          {downloadingId === item.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
                           Download
-                        </a>
+                        </button>
                         {item.kind === 'text' && (
                           <button
                             type="button"
@@ -812,7 +859,7 @@ export function VaultWorkspace({
                   {previewItem.displayName}
                 </h3>
                 <p className="font-mono text-[11px] text-[#5C5953]">
-                  {formatBytes(previewItem.sizeBytes)} · Stored in R2
+                  {formatBytes(previewItem.sizeBytes)} · Text Note
                 </p>
               </div>
               <button
@@ -829,7 +876,7 @@ export function VaultWorkspace({
               {previewLoading ? (
                 <div className="flex items-center justify-center gap-2 py-12 font-mono text-xs text-[#5C5953]">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading from R2…
+                  Loading content…
                 </div>
               ) : (
                 <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-[#141413]">
@@ -857,39 +904,35 @@ export function VaultWorkspace({
                   </>
                 )}
               </button>
-              <a
-                href={`/api/items/${previewItem.id}/download`}
-                className="vault-btn-sm inline-flex items-center gap-1.5 bg-[#FDFBF7] px-3 py-1.5 font-mono text-xs font-bold text-[#141413] hover:bg-[#EFECE4]"
+              <button
+                type="button"
+                disabled={downloadingId === previewItem.id}
+                onClick={() => void handleDownload(previewItem)}
+                className="vault-btn-sm inline-flex cursor-pointer items-center gap-1.5 bg-[#FDFBF7] px-3 py-1.5 font-mono text-xs font-bold text-[#141413] hover:bg-[#EFECE4]"
               >
-                <Download className="h-3.5 w-3.5" />
+                {downloadingId === previewItem.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
                 Download File
-              </a>
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          className={`fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-2.5 border-2 border-[#1E1D1B] px-4 py-2.5 text-xs font-semibold shadow-[3px_3px_0_#141413] ${
-            toast.kind === 'ok'
-              ? 'bg-[#E6F4ED] text-[#144C36]'
-              : 'bg-[#FDEBE6] text-[#9A2D0E]'
-          }`}
-        >
-          <span className="flex-1">{toast.msg}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="cursor-pointer opacity-70 hover:opacity-100"
-            aria-label="Dismiss notification"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+      <footer className="mx-auto mt-10 flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-[#D6D0C4] px-4 pt-4 font-mono text-[11px] text-[#78746C] sm:px-6">
+        <span>Samoyik · Temporary Vault</span>
+        <div className="flex items-center gap-4">
+          <Link href="/terms" className="hover:text-[#141413] hover:underline">
+            Terms
+          </Link>
+          <Link href="/privacy" className="hover:text-[#141413] hover:underline">
+            Privacy
+          </Link>
         </div>
-      )}
+      </footer>
     </div>
   );
 }

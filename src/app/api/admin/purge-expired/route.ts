@@ -14,6 +14,6 @@ export async function POST() {
     });
   } catch (err) {
     console.error('[POST /api/admin/purge-expired]', err);
-    return jsonError(getErrorMessage(err, 'Failed to purge expired items from R2.'), 500);
+    return jsonError(getErrorMessage(err, 'Failed to purge expired items from storage.'), 500);
   }
 }

@@ -1,8 +1,16 @@
-export function BrandMark({ compact = false }: { compact?: boolean }) {
-  return (
+import Link from 'next/link';
+
+export function BrandMark({
+  compact = false,
+  href = '/',
+}: {
+  compact?: boolean;
+  href?: string;
+}) {
+  const inner = (
     <div className="inline-flex items-center gap-3 select-none">
       <div
-        className={`relative flex items-center justify-center border-2 border-[#1E1D1B] bg-[#141413] text-[#FDFBF7] shadow-[2.5px_2.5px_0_#E8491D] ${
+        className={`relative flex items-center justify-center border-2 border-[#1E1D1B] bg-[#141413] text-[#FDFBF7] shadow-[2.5px_2.5px_0_#E8491D] transition-shadow group-hover:shadow-[3.5px_3.5px_0_#E8491D] ${
           compact ? 'h-9 w-9' : 'h-11 w-11'
         }`}
         aria-hidden="true"
@@ -34,10 +42,22 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
         </div>
         {!compact && (
           <p className="mt-1 font-mono text-[10px] font-medium tracking-[0.14em] text-[#5C5953] uppercase">
-            Temporary Object Vault
+            Temporary Vault
           </p>
         )}
       </div>
     </div>
+  );
+
+  if (!href) return inner;
+
+  return (
+    <Link
+      href={href}
+      className="group inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E8491D]"
+      aria-label="Samoyik Home"
+    >
+      {inner}
+    </Link>
   );
 }

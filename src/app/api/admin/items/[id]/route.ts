@@ -123,6 +123,6 @@ export async function DELETE(
     return NextResponse.json({ ok: true, id: existing._id });
   } catch (err) {
     console.error('[DELETE /api/admin/items/[id]]', err);
-    return jsonError(getErrorMessage(err, 'Failed to delete item from R2.'), 500);
+    return jsonError(getErrorMessage(err, 'Failed to delete item from storage.'), 500);
   }
 }

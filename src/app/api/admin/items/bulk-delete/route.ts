@@ -44,6 +44,6 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     console.error('[POST /api/admin/items/bulk-delete]', err);
-    return jsonError(getErrorMessage(err, 'Failed to bulk-delete items from R2.'), 500);
+    return jsonError(getErrorMessage(err, 'Failed to bulk-delete items from storage.'), 500);
   }
 }

@@ -21,7 +21,6 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { uploadFileWithFallback } from '@/lib/client-upload';
 import type {
@@ -41,6 +40,7 @@ import {
   MIN_RETENTION_MINUTES,
 } from '@/lib/validation';
 import { BrandMark } from './BrandMark';
+import { useToast } from './ToastProvider';
 
 type DurationUnit = 'minutes' | 'hours' | 'days';
 
@@ -100,13 +100,15 @@ function formToMinutes(
 }
 
 export function AdminConsole({ adminEmail }: { adminEmail: string }) {
-  const router = useRouter();
+  const toast = useToast();
   const [tab, setTab] = useState<'users' | 'items' | 'settings'>('users');
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [items, setItems] = useState<AdminItemRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [purging, setPurging] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   // Retention settings state
   const [settings, setSettings] = useState<RetentionSettingsDTO>({
@@ -169,46 +171,53 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
 
   const [deletingItem, setDeletingItem] = useState<AdminItemRow | null>(null);
 
-  // Toast
-  const [toast, setToast] = useState<{ kind: 'ok' | 'error'; msg: string } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showToast = useCallback((kind: 'ok' | 'error', msg: string) => {
-    setToast({ kind, msg });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 4200);
-  }, []);
-
   const loadOverview = useCallback(async () => {
-    const res = await fetch('/api/admin/overview');
-    if (res.status === 401) {
-      router.refresh();
-      return;
-    }
-    const data = (await res.json().catch(() => ({}))) as { stats?: AdminOverviewStats };
-    if (res.ok && data.stats) setStats(data.stats);
-  }, [router]);
-
-  const loadUsers = useCallback(
-    async (q = userSearch) => {
-      const params = new URLSearchParams();
-      if (q.trim()) params.set('q', q.trim());
-      const res = await fetch(`/api/admin/users?${params.toString()}`);
+    try {
+      const res = await fetch('/api/admin/overview');
       if (res.status === 401) {
-        router.refresh();
+        toast.error('Admin session expired. Please sign in again.');
+        window.location.assign('/admin');
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
-        users?: AdminUserRow[];
+        stats?: AdminOverviewStats;
         error?: string;
       };
       if (!res.ok) {
-        showToast('error', data.error || 'Failed to load users.');
+        toast.error(data.error || 'Failed to load overview stats.');
         return;
       }
-      setUsers(data.users ?? []);
+      if (data.stats) setStats(data.stats);
+    } catch {
+      toast.error('Network error while loading overview.');
+    }
+  }, [toast]);
+
+  const loadUsers = useCallback(
+    async (q = userSearch) => {
+      try {
+        const params = new URLSearchParams();
+        if (q.trim()) params.set('q', q.trim());
+        const res = await fetch(`/api/admin/users?${params.toString()}`);
+        if (res.status === 401) {
+          toast.error('Admin session expired. Please sign in again.');
+          window.location.assign('/admin');
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          users?: AdminUserRow[];
+          error?: string;
+        };
+        if (!res.ok) {
+          toast.error(data.error || 'Failed to load users.');
+          return;
+        }
+        setUsers(data.users ?? []);
+      } catch {
+        toast.error('Network error while loading users.');
+      }
     },
-    [userSearch, router, showToast],
+    [userSearch, toast],
   );
 
   const loadItems = useCallback(
@@ -218,34 +227,39 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       kind?: 'all' | 'file' | 'text';
       status?: 'all' | 'active' | 'expired';
     }) => {
-      const q = opts?.q ?? itemSearch;
-      const userId = opts?.userId ?? itemUserFilter;
-      const kind = opts?.kind ?? itemKindFilter;
-      const status = opts?.status ?? itemStatusFilter;
+      try {
+        const q = opts?.q ?? itemSearch;
+        const userId = opts?.userId ?? itemUserFilter;
+        const kind = opts?.kind ?? itemKindFilter;
+        const status = opts?.status ?? itemStatusFilter;
 
-      const params = new URLSearchParams();
-      if (q.trim()) params.set('q', q.trim());
-      if (userId) params.set('userId', userId);
-      if (kind !== 'all') params.set('kind', kind);
-      if (status !== 'all') params.set('status', status);
+        const params = new URLSearchParams();
+        if (q.trim()) params.set('q', q.trim());
+        if (userId) params.set('userId', userId);
+        if (kind !== 'all') params.set('kind', kind);
+        if (status !== 'all') params.set('status', status);
 
-      const res = await fetch(`/api/admin/items?${params.toString()}`);
-      if (res.status === 401) {
-        router.refresh();
-        return;
+        const res = await fetch(`/api/admin/items?${params.toString()}`);
+        if (res.status === 401) {
+          toast.error('Admin session expired. Please sign in again.');
+          window.location.assign('/admin');
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          items?: AdminItemRow[];
+          error?: string;
+        };
+        if (!res.ok) {
+          toast.error(data.error || 'Failed to load items.');
+          return;
+        }
+        setItems(data.items ?? []);
+        setSelectedIds(new Set());
+      } catch {
+        toast.error('Network error while loading items.');
       }
-      const data = (await res.json().catch(() => ({}))) as {
-        items?: AdminItemRow[];
-        error?: string;
-      };
-      if (!res.ok) {
-        showToast('error', data.error || 'Failed to load items.');
-        return;
-      }
-      setItems(data.items ?? []);
-      setSelectedIds(new Set());
     },
-    [itemSearch, itemUserFilter, itemKindFilter, itemStatusFilter, router, showToast],
+    [itemSearch, itemUserFilter, itemKindFilter, itemStatusFilter, toast],
   );
 
   const applySettingsToForm = useCallback((next: RetentionSettingsDTO) => {
@@ -258,18 +272,28 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
   }, []);
 
   const loadSettings = useCallback(async () => {
-    const res = await fetch('/api/admin/settings');
-    if (res.status === 401) {
-      router.refresh();
-      return;
+    try {
+      const res = await fetch('/api/admin/settings');
+      if (res.status === 401) {
+        toast.error('Admin session expired. Please sign in again.');
+        window.location.assign('/admin');
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        settings?: RetentionSettingsDTO;
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to load settings.');
+        return;
+      }
+      if (data.settings) {
+        applySettingsToForm(data.settings);
+      }
+    } catch {
+      toast.error('Network error while loading settings.');
     }
-    const data = (await res.json().catch(() => ({}))) as {
-      settings?: RetentionSettingsDTO;
-    };
-    if (res.ok && data.settings) {
-      applySettingsToForm(data.settings);
-    }
-  }, [router, applySettingsToForm]);
+  }, [toast, applySettingsToForm]);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
@@ -297,7 +321,8 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
           itemsRes.status === 401 ||
           settingsRes.status === 401
         ) {
-          router.refresh();
+          toast.error('Admin session expired. Please sign in again.');
+          window.location.assign('/admin');
           return;
         }
         const [ovData, usersData, itemsData, settingsData] = await Promise.all([
@@ -313,6 +338,8 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         if (settingsRes.ok && settingsData.settings) {
           applySettingsToForm(settingsData.settings);
         }
+      } catch {
+        if (active) toast.error('Network error while loading admin data.');
       } finally {
         if (active) setLoading(false);
       }
@@ -321,7 +348,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
     return () => {
       active = false;
     };
-  }, [router, applySettingsToForm]);
+  }, [toast, applySettingsToForm]);
 
   // Re-fetch on filter changes
   const firstUserFilter = useRef(true);
@@ -345,8 +372,47 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
   }, [itemSearch, itemUserFilter, itemKindFilter, itemStatusFilter, loadItems]);
 
   async function handleLogout() {
-    await fetch('/api/admin/auth/logout', { method: 'POST' });
-    router.refresh();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const res = await fetch('/api/admin/auth/logout', { method: 'POST' });
+      if (!res.ok) {
+        toast.error('Could not sign out. Please try again.');
+        setLoggingOut(false);
+        return;
+      }
+      window.location.assign('/admin');
+    } catch {
+      toast.error('Network error while signing out.');
+      setLoggingOut(false);
+    }
+  }
+
+  async function handleDownload(item: AdminItemRow) {
+    setDownloadingId(item.id);
+    try {
+      const res = await fetch(`/api/items/${item.id}/download?mode=url`);
+      const data = (await res.json().catch(() => ({}))) as {
+        url?: string;
+        filename?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.url) {
+        toast.error(data.error || 'Could not start download.');
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = data.url;
+      link.download = data.filename || item.displayName;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      toast.error('Network error while preparing download.');
+    } finally {
+      setDownloadingId((curr) => (curr === item.id ? null : curr));
+    }
   }
 
   async function handlePurgeExpired() {
@@ -359,19 +425,18 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         error?: string;
       };
       if (!res.ok) {
-        showToast('error', data.error || 'Failed to purge expired items.');
+        toast.error(data.error || 'Failed to purge expired items.');
         return;
       }
       const count = data.purgedCount ?? 0;
-      showToast(
-        'ok',
+      toast.success(
         count > 0
-          ? `Purged ${count} expired item${count === 1 ? '' : 's'} (${formatBytes(data.freedBytes ?? 0)}) from R2.`
+          ? `Purged ${count} expired item${count === 1 ? '' : 's'} (${formatBytes(data.freedBytes ?? 0)}).`
           : 'No expired items to purge.',
       );
       await refreshAll();
     } catch {
-      showToast('error', 'Network error while purging.');
+      toast.error('Network error while purging.');
     } finally {
       setPurging(false);
     }
@@ -393,15 +458,17 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        showToast('error', data.error || 'Could not create user.');
+        toast.error(data.error || 'Could not create user.');
         return;
       }
       setShowCreateUser(false);
       setNewUsername('');
       setNewPassword('');
       setNewUserActive(true);
-      showToast('ok', 'Created user successfully.');
+      toast.success('Created user successfully.');
       await refreshAll();
+    } catch {
+      toast.error('Network error while creating user.');
     } finally {
       setUserModalBusy(false);
     }
@@ -434,12 +501,14 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        showToast('error', data.error || 'Could not update user.');
+        toast.error(data.error || 'Could not update user.');
         return;
       }
       setEditingUser(null);
-      showToast('ok', 'User updated.');
+      toast.success('User updated.');
       await refreshAll();
+    } catch {
+      toast.error('Network error while updating user.');
     } finally {
       setUserModalBusy(false);
     }
@@ -458,15 +527,16 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         deletedItemsCount?: number;
       };
       if (!res.ok) {
-        showToast('error', data.error || 'Failed to delete user.');
+        toast.error(data.error || 'Failed to delete user.');
         return;
       }
-      showToast(
-        'ok',
-        `Deleted @${deletingUser.username} and ${data.deletedItemsCount ?? 0} R2 object(s).`,
+      toast.success(
+        `Deleted @${deletingUser.username} and ${data.deletedItemsCount ?? 0} stored item(s).`,
       );
       setDeletingUser(null);
       await refreshAll();
+    } catch {
+      toast.error('Network error while deleting user.');
     } finally {
       setUserModalBusy(false);
     }
@@ -476,8 +546,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
     e.preventDefault();
     const resolvedMinutes = formToMinutes(neverExpires, durationValue, durationUnit);
     if (resolvedMinutes === 'invalid') {
-      showToast(
-        'error',
+      toast.error(
         `Enter a valid duration between ${MIN_RETENTION_MINUTES} minutes and 365 days.`,
       );
       return;
@@ -498,16 +567,15 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         error?: string;
       };
       if (!res.ok || !data.settings) {
-        showToast('error', data.error || 'Could not save retention settings.');
+        toast.error(data.error || 'Could not save retention settings.');
         return;
       }
       applySettingsToForm(data.settings);
-      showToast(
-        'ok',
+      toast.success(
         `Default retention updated to ${formatRetentionLabel(data.settings.defaultRetentionMinutes)}.`,
       );
     } catch {
-      showToast('error', 'Network error while saving settings.');
+      toast.error('Network error while saving settings.');
     } finally {
       setSavingSettings(false);
     }
@@ -528,7 +596,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
   async function handleAdminUpload(e: React.FormEvent) {
     e.preventDefault();
     if (!uploadOwnerId) {
-      showToast('error', 'Select an owner user.');
+      toast.error('Select an owner user.');
       return;
     }
 
@@ -547,13 +615,13 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         });
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) {
-          showToast('error', data.error || 'Failed to save text item.');
+          toast.error(data.error || 'Failed to save text item.');
           return;
         }
-        showToast('ok', 'Saved text item to R2.');
+        toast.success('Text note saved.');
       } else {
         if (!uploadFile) {
-          showToast('error', 'Select a file to upload.');
+          toast.error('Select a file to upload.');
           return;
         }
         await uploadFileWithFallback<AdminItemRow>({
@@ -565,19 +633,19 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
           fallbackUrl: '/api/admin/items/upload',
           onProgress: setUploadProgress,
         });
-        showToast('ok', `Uploaded "${uploadFile.name}" to R2.`);
+        toast.success(`Uploaded "${uploadFile.name}".`);
       }
 
       setShowUploadItem(false);
       await refreshAll();
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Upload failed.');
+      toast.error(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setItemModalBusy(false);
     }
   }
 
-  // Edit item (full privileges including editing text content in R2!)
+  // Edit item (full privileges including editing text content directly)
   async function openEditItem(item: AdminItemRow) {
     setEditingItem(item);
     setEditItemName(item.displayName);
@@ -593,13 +661,18 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       setEditItemTextLoading(true);
       try {
         const res = await fetch(`/api/items/${item.id}/content`);
-        const data = (await res.json().catch(() => ({}))) as { content?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          content?: string;
+          error?: string;
+        };
         if (res.ok && typeof data.content === 'string') {
           setEditItemText(data.content);
           setEditItemTextLoaded(true);
+        } else if (!res.ok) {
+          toast.error(data.error || 'Could not load text content.');
         }
       } catch {
-        // leave unloaded
+        toast.error('Network error while loading text content.');
       } finally {
         setEditItemTextLoading(false);
       }
@@ -625,7 +698,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         payload.expiresAt = null;
       } else if (editItemExpiryMode === 'custom') {
         if (!editItemCustomExpiry) {
-          showToast('error', 'Choose a custom expiry date/time.');
+          toast.error('Choose a custom expiry date/time.');
           setItemModalBusy(false);
           return;
         }
@@ -645,12 +718,14 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        showToast('error', data.error || 'Could not update item.');
+        toast.error(data.error || 'Could not update item.');
         return;
       }
       setEditingItem(null);
-      showToast('ok', 'Item updated and synced with R2.');
+      toast.success('Item updated.');
       await refreshAll();
+    } catch {
+      toast.error('Network error while updating item.');
     } finally {
       setItemModalBusy(false);
     }
@@ -666,12 +741,14 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        showToast('error', data.error || 'Failed to delete from R2.');
+        toast.error(data.error || 'Failed to delete item.');
         return;
       }
-      showToast('ok', `Deleted "${deletingItem.displayName}" from R2.`);
+      toast.success(`Deleted "${deletingItem.displayName}".`);
       setDeletingItem(null);
       await refreshAll();
+    } catch {
+      toast.error('Network error while deleting item.');
     } finally {
       setItemModalBusy(false);
     }
@@ -692,11 +769,13 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
         error?: string;
       };
       if (!res.ok) {
-        showToast('error', data.error || 'Bulk delete failed.');
+        toast.error(data.error || 'Bulk delete failed.');
         return;
       }
-      showToast('ok', `Deleted ${data.deletedCount ?? 0} item(s) from R2.`);
+      toast.success(`Deleted ${data.deletedCount ?? 0} item(s).`);
       await refreshAll();
+    } catch {
+      toast.error('Network error during bulk delete.');
     } finally {
       setBulkDeleting(false);
     }
@@ -770,11 +849,16 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
 
             <button
               type="button"
-              onClick={handleLogout}
-              className="inline-flex cursor-pointer items-center gap-1.5 border border-[#5C5953] bg-transparent px-2.5 py-1.5 font-mono text-[11px] font-semibold text-[#FDFBF7] hover:border-[#FDFBF7]"
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
+              className="inline-flex cursor-pointer items-center gap-1.5 border border-[#5C5953] bg-transparent px-2.5 py-1.5 font-mono text-[11px] font-semibold text-[#FDFBF7] hover:border-[#FDFBF7] disabled:opacity-60"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              {loggingOut ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">{loggingOut ? 'Signing Out…' : 'Sign Out'}</span>
             </button>
           </div>
         </div>
@@ -783,10 +867,9 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <BrandMark compact />
+            <BrandMark compact href="/" />
             <p className="mt-1.5 text-xs text-[#5C5953]">
-              Full edit, reassignment, and permanent Cloudflare R2 deletion across all users and
-              uploads.
+              Full edit, reassignment, and permanent deletion across all users and uploads.
             </p>
           </div>
           <button
@@ -827,12 +910,12 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
 
           <div className="vault-card-sm p-4">
             <p className="font-mono text-[10px] font-bold tracking-wider text-[#5C5953] uppercase">
-              R2 Footprint
+              Storage Used
             </p>
             <p className="font-display mt-1 text-2xl font-bold text-[#141413] sm:text-3xl">
               {stats ? formatBytes(stats.totalBytes) : '—'}
             </p>
-            <p className="mt-1 font-mono text-[11px] text-[#5C5953]">Live bucket objects</p>
+            <p className="mt-1 font-mono text-[11px] text-[#5C5953]">Live stored objects</p>
           </div>
 
           <div className="vault-card-sm p-4">
@@ -946,7 +1029,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                         <th className="px-3 py-2.5">Username</th>
                         <th className="px-3 py-2.5">Status</th>
                         <th className="px-3 py-2.5">Items</th>
-                        <th className="px-3 py-2.5">R2 Storage</th>
+                        <th className="px-3 py-2.5">Storage</th>
                         <th className="px-3 py-2.5">Created</th>
                         <th className="px-3 py-2.5 text-right">Actions</th>
                       </tr>
@@ -1130,7 +1213,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                   ) : (
                     <Trash2 className="h-3.5 w-3.5" />
                   )}
-                  Delete {selectedIds.size} from R2
+                  Delete {selectedIds.size} Selected
                 </button>
               )}
             </div>
@@ -1217,13 +1300,19 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                             </td>
                             <td className="px-3 py-3">
                               <div className="flex items-center justify-end gap-1.5">
-                                <a
-                                  href={`/api/items/${item.id}/download`}
-                                  className="vault-btn-sm inline-flex items-center gap-1 bg-[#FDFBF7] px-2 py-1 font-mono text-[10px] font-bold text-[#141413]"
+                                <button
+                                  type="button"
+                                  disabled={downloadingId === item.id}
+                                  onClick={() => void handleDownload(item)}
+                                  className="vault-btn-sm inline-flex cursor-pointer items-center gap-1 bg-[#FDFBF7] px-2 py-1 font-mono text-[10px] font-bold text-[#141413]"
                                 >
-                                  <Download className="h-3 w-3" />
+                                  {downloadingId === item.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Download className="h-3 w-3" />
+                                  )}
                                   Get
-                                </a>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => void openEditItem(item)}
@@ -1291,13 +1380,19 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                         </div>
 
                         <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#D6D0C4] pt-2.5">
-                          <a
-                            href={`/api/items/${item.id}/download`}
-                            className="vault-btn-sm inline-flex items-center gap-1 bg-[#FDFBF7] px-2.5 py-1 font-mono text-[11px] font-bold"
+                          <button
+                            type="button"
+                            disabled={downloadingId === item.id}
+                            onClick={() => void handleDownload(item)}
+                            className="vault-btn-sm inline-flex cursor-pointer items-center gap-1 bg-[#FDFBF7] px-2.5 py-1 font-mono text-[11px] font-bold"
                           >
-                            <Download className="h-3 w-3" />
+                            {downloadingId === item.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Download className="h-3 w-3" />
+                            )}
                             Download
-                          </a>
+                          </button>
                           <button
                             type="button"
                             onClick={() => void openEditItem(item)}
@@ -1342,8 +1437,8 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                   Default File &amp; Text Retention
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#5C5953]">
-                  Configure how long newly uploaded files and text notes remain in Cloudflare R2
-                  by default. Existing items keep their current expiry unless edited individually.
+                  Configure how long newly uploaded files and text notes remain available by
+                  default. Existing items keep their current expiry unless edited individually.
                 </p>
               </div>
 
@@ -1433,7 +1528,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                       {!isValidPreview
                         ? 'Duration must be between 5 minutes and 365 days.'
                         : previewMinutes === null
-                          ? 'New uploads stay in R2 until manually deleted.'
+                          ? 'New uploads stay stored until manually deleted.'
                           : `An item uploaded now expires around ${sampleExpiry}.`}
                     </p>
                   </div>
@@ -1612,12 +1707,11 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
 
       {/* Delete User Modal */}
       {deletingUser && (
-        <Modal title="Delete User & R2 Files" onClose={() => setDeletingUser(null)}>
+        <Modal title="Delete User & Files" onClose={() => setDeletingUser(null)}>
           <p className="text-xs leading-relaxed text-[#5C5953]">
             This will permanently delete <strong className="text-[#141413]">@{deletingUser.username}</strong> and
             wipe all <strong className="text-[#E8491D]">{deletingUser.itemCount}</strong> stored
-            object(s) ({formatBytes(deletingUser.totalBytes)}) from Cloudflare R2. This cannot be
-            undone.
+            item(s) ({formatBytes(deletingUser.totalBytes)}). This cannot be undone.
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button
@@ -1634,7 +1728,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
               className="vault-btn-sm inline-flex cursor-pointer items-center gap-1.5 bg-[#E8491D] px-4 py-1.5 font-mono text-xs font-bold text-[#FDFBF7]"
             >
               {userModalBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Delete User &amp; R2 Data
+              Delete User &amp; Files
             </button>
           </div>
         </Modal>
@@ -1753,7 +1847,7 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
                 className="vault-btn-sm inline-flex cursor-pointer items-center gap-1.5 bg-[#E8491D] px-4 py-1.5 font-mono text-xs font-bold text-[#FDFBF7]"
               >
                 {itemModalBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Upload to R2
+                Upload
               </button>
             </div>
           </form>
@@ -1833,18 +1927,18 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
             </div>
 
             <div className="border border-[#D6D0C4] bg-[#F5F2EB] px-3 py-2 font-mono text-[10px] break-all text-[#5C5953]">
-              R2 key: {editingItem.r2Key}
+              Storage key: {editingItem.r2Key}
             </div>
 
             {editingItem.kind === 'text' && (
               <div>
                 <label className="mb-1 block font-mono text-[11px] font-bold uppercase">
-                  Text Content (saved directly to R2)
+                  Text Content
                 </label>
                 {editItemTextLoading ? (
                   <div className="flex items-center gap-2 border border-[#D6D0C4] bg-[#F5F2EB] px-3 py-6 font-mono text-xs text-[#5C5953]">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Fetching current content from R2…
+                    Loading current content…
                   </div>
                 ) : (
                   <textarea
@@ -1880,11 +1974,11 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
 
       {/* Delete Item Modal */}
       {deletingItem && (
-        <Modal title="Delete Item from R2" onClose={() => setDeletingItem(null)}>
+        <Modal title="Delete Item Permanently" onClose={() => setDeletingItem(null)}>
           <p className="text-xs leading-relaxed text-[#5C5953]">
             Permanently remove <strong className="text-[#141413]">{deletingItem.displayName}</strong>{' '}
-            ({formatBytes(deletingItem.sizeBytes)}) owned by @{deletingItem.ownerUsername} from
-            Cloudflare R2?
+            ({formatBytes(deletingItem.sizeBytes)}) owned by @{deletingItem.ownerUsername}? This
+            cannot be undone.
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button
@@ -1901,33 +1995,23 @@ export function AdminConsole({ adminEmail }: { adminEmail: string }) {
               className="vault-btn-sm inline-flex cursor-pointer items-center gap-1.5 bg-[#E8491D] px-4 py-1.5 font-mono text-xs font-bold text-[#FDFBF7]"
             >
               {itemModalBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Delete from R2
+              Delete Permanently
             </button>
           </div>
         </Modal>
       )}
 
-      {/* Toast */}
-      {toast && (
-        <div
-          role="status"
-          className={`fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-2.5 border-2 border-[#1E1D1B] px-4 py-2.5 text-xs font-semibold shadow-[3px_3px_0_#141413] ${
-            toast.kind === 'ok'
-              ? 'bg-[#E6F4ED] text-[#144C36]'
-              : 'bg-[#FDEBE6] text-[#9A2D0E]'
-          }`}
-        >
-          <span className="flex-1">{toast.msg}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="cursor-pointer opacity-70 hover:opacity-100"
-            aria-label="Dismiss notification"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+      <footer className="mx-auto mt-10 flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t border-[#D6D0C4] px-4 pt-4 font-mono text-[11px] text-[#78746C] sm:px-6">
+        <span>Samoyik Admin Console</span>
+        <div className="flex items-center gap-4">
+          <Link href="/terms" className="hover:text-[#141413] hover:underline">
+            Terms
+          </Link>
+          <Link href="/privacy" className="hover:text-[#141413] hover:underline">
+            Privacy
+          </Link>
         </div>
-      )}
+      </footer>
     </div>
   );
 }

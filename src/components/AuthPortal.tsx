@@ -10,9 +10,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { BrandMark } from './BrandMark';
+import { useToast } from './ToastProvider';
 
 type AuthMode = 'register' | 'login';
 
@@ -35,13 +35,13 @@ const SPECS = [
   },
   {
     num: '03',
-    title: 'True Cloudflare R2 delete',
-    body: 'Every item lives in R2. Downloads stream straight from the bucket, and remove wipes the object for real.',
+    title: 'True permanent delete',
+    body: 'Download your items anytime, and whenever you remove one it is permanently wiped from storage.',
   },
 ];
 
 export function AuthPortal() {
-  const router = useRouter();
+  const toast = useToast();
   const [mode, setMode] = useState<AuthMode>('register');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -53,6 +53,7 @@ export function AuthPortal() {
   const abortRef = useRef<AbortController | null>(null);
 
   function switchMode(next: AuthMode) {
+    if (submitting) return;
     setMode(next);
     setError(null);
     setAvailability({ status: 'idle' });
@@ -75,6 +76,12 @@ export function AuthPortal() {
           `/api/auth/check-username?username=${encodeURIComponent(trimmedUsername)}`,
           { signal: controller.signal },
         );
+        if (!res.ok) {
+          if (!controller.signal.aborted) {
+            setAvailability({ status: 'idle' });
+          }
+          return;
+        }
         const data = (await res.json()) as { available?: boolean; reason?: string };
         if (controller.signal.aborted) return;
         if (data.available) {
@@ -111,19 +118,32 @@ export function AuthPortal() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
     const trimmedUser = username.trim();
     if (trimmedUser.length < 2) {
-      setError('Username must be at least 2 characters.');
+      const msg = 'Username must be at least 2 characters.';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (trimmedUser.length > 32) {
+      const msg = 'Username must be 32 characters or fewer.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
     if (mode === 'register' && password.length < 3) {
-      setError('Password must be at least 3 characters.');
+      const msg = 'Password must be at least 3 characters.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
     if (mode === 'login' && password.length === 0) {
-      setError('Please enter your password.');
+      const msg = 'Please enter your password.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -141,15 +161,21 @@ export function AuthPortal() {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
 
       if (!res.ok) {
-        setError(data.error || 'Authentication failed. Please try again.');
+        const msg = data.error || 'Authentication failed. Please try again.';
+        setError(msg);
+        toast.error(msg);
         setSubmitting(false);
         return;
       }
 
-      router.push('/vault');
-      router.refresh();
+      toast.success(
+        mode === 'register' ? 'Locker created. Entering vault…' : 'Signed in. Opening vault…',
+      );
+      window.location.assign('/vault');
     } catch {
-      setError('Network error. Please try again.');
+      const msg = 'Network error. Please check your connection and try again.';
+      setError(msg);
+      toast.error(msg);
       setSubmitting(false);
     }
   }
@@ -158,11 +184,11 @@ export function AuthPortal() {
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col justify-between px-4 py-6 sm:px-8 sm:py-10 lg:px-10">
       {/* Top stamp strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6D0C4] pb-4">
-        <BrandMark />
+        <BrandMark href="/" />
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 border border-[#1E1D1B] bg-[#EFECE4] px-2.5 py-1 font-mono text-[11px] font-semibold tracking-wider text-[#141413] uppercase">
             <span className="h-2 w-2 rounded-full bg-[#1E7A56]" aria-hidden="true" />
-            R2 Storage Active
+            Temporary Vault Ready
           </span>
         </div>
       </div>
@@ -218,6 +244,7 @@ export function AuthPortal() {
             <div className="grid grid-cols-2 border-b-2 border-[#1E1D1B] bg-[#EFECE4]">
               <button
                 type="button"
+                aria-pressed={mode === 'register'}
                 onClick={() => switchMode('register')}
                 className={`cursor-pointer border-r border-[#1E1D1B] px-4 py-3.5 font-display text-sm font-bold tracking-wide transition-colors ${
                   mode === 'register'
@@ -229,6 +256,7 @@ export function AuthPortal() {
               </button>
               <button
                 type="button"
+                aria-pressed={mode === 'login'}
                 onClick={() => switchMode('login')}
                 className={`cursor-pointer px-4 py-3.5 font-display text-sm font-bold tracking-wide transition-colors ${
                   mode === 'login'
@@ -240,7 +268,7 @@ export function AuthPortal() {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-5 sm:p-7">
+            <form onSubmit={handleSubmit} noValidate className="p-5 sm:p-7">
               <div className="mb-5 flex items-start justify-between gap-2">
                 <div>
                   <h2 className="font-display text-xl font-bold text-[#141413]">
@@ -302,9 +330,11 @@ export function AuthPortal() {
                   name="username"
                   type="text"
                   autoComplete="username"
-                  required
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (error) setError(null);
+                  }}
                   placeholder="e.g. yeasin_drop"
                   className="vault-input w-full px-3.5 py-2.5 text-sm font-medium placeholder:text-[#9A958B]"
                 />
@@ -343,9 +373,11 @@ export function AuthPortal() {
                     name="password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError(null);
+                    }}
                     placeholder="Any 3 or more characters"
                     className="vault-input w-full py-2.5 pr-11 pl-3.5 text-sm font-medium placeholder:text-[#9A958B]"
                   />
@@ -371,7 +403,7 @@ export function AuthPortal() {
 
               <button
                 type="submit"
-                disabled={submitting || (mode === 'register' && displayedAvailability.status === 'unavailable')}
+                disabled={submitting}
                 className="vault-btn mt-5 flex w-full cursor-pointer items-center justify-center gap-2 bg-[#E8491D] px-4 py-3 font-display text-sm font-bold tracking-wide text-[#FDFBF7] hover:bg-[#CF3D14]"
               >
                 {submitting ? (
@@ -404,11 +436,23 @@ export function AuthPortal() {
         </section>
       </div>
 
-      {/* Discrete footer */}
+      {/* Footer */}
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D6D0C4] pt-4 text-xs text-[#78746C]">
-        <span className="font-mono text-[11px]">
-          Files &amp; text stored in Cloudflare R2 · Permanent removal on delete
-        </span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px]">
+          <span>Temporary storage · Permanent removal on delete</span>
+          <Link
+            href="/terms"
+            className="font-semibold text-[#5C5953] underline-offset-2 hover:text-[#141413] hover:underline"
+          >
+            Terms
+          </Link>
+          <Link
+            href="/privacy"
+            className="font-semibold text-[#5C5953] underline-offset-2 hover:text-[#141413] hover:underline"
+          >
+            Privacy
+          </Link>
+        </div>
         <Link
           href="/admin"
           className="inline-flex items-center gap-1.5 border border-[#D6D0C4] bg-[#FDFBF7] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#5C5953] transition-colors hover:border-[#1E1D1B] hover:text-[#141413]"

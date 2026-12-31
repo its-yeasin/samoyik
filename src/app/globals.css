@@ -34,6 +34,15 @@ body {
   overflow-x: hidden;
 }
 
+button,
+a,
+[role="button"],
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
 .bg-archival-grid {
   background-color: #f5f2eb;
   background-image: radial-gradient(rgba(20, 20, 19, 0.09) 1px, transparent 1px);
@@ -52,19 +61,18 @@ body {
   box-shadow: 2.5px 2.5px 0 #141413;
 }
 
+/* Keep button hitboxes stationary (no translate) so edge clicks never cancel */
 .vault-btn {
   border: 2px solid #1e1d1b;
   box-shadow: 3px 3px 0 #141413;
-  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition: box-shadow 120ms ease, background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
 .vault-btn:hover:not(:disabled) {
-  transform: translate(-1px, -1px);
   box-shadow: 4px 4px 0 #141413;
 }
 
 .vault-btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
   box-shadow: 1px 1px 0 #141413;
 }
 
@@ -76,16 +84,14 @@ body {
 .vault-btn-sm {
   border: 1.5px solid #1e1d1b;
   box-shadow: 2px 2px 0 #141413;
-  transition: transform 110ms ease, box-shadow 110ms ease, background-color 110ms ease, color 110ms ease;
+  transition: box-shadow 110ms ease, background-color 110ms ease, color 110ms ease, opacity 110ms ease;
 }
 
 .vault-btn-sm:hover:not(:disabled) {
-  transform: translate(-0.5px, -0.5px);
-  box-shadow: 2.5px 2.5px 0 #141413;
+  box-shadow: 3px 3px 0 #141413;
 }
 
 .vault-btn-sm:active:not(:disabled) {
-  transform: translate(1.5px, 1.5px);
   box-shadow: 0.5px 0.5px 0 #141413;
 }
 

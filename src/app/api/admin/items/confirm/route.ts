@@ -36,7 +36,7 @@ export async function POST(req: Request) {
     if (!owner) return jsonError('Selected user not found.', 404);
 
     const head = await headR2Object(r2Key);
-    if (!head) return jsonError('Uploaded object was not found in R2.', 400);
+    if (!head) return jsonError('Uploaded file was not found in storage.', 400);
 
     const safeName = sanitizeFilename(typeof displayName === 'string' ? displayName : 'file');
     const resolvedMime =

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { JetBrains_Mono, Plus_Jakarta_Sans, Space_Grotesk } from 'next/font/google';
+import { ToastProvider } from '@/components/ToastProvider';
 import './globals.css';
 
 const spaceGrotesk = Space_Grotesk({
@@ -23,7 +24,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: 'Samoyik — Temporary File & Text Vault',
   description:
-    'Store temporary files and text notes backed by Cloudflare R2. Register with a unique username, download anytime, and delete permanently from R2.',
+    'Store temporary files and text notes in an instant private vault. Register with a unique username, download anytime, and delete permanently.',
 };
 
 export default function RootLayout({
@@ -36,7 +37,9 @@ export default function RootLayout({
       lang="en"
       className={`${spaceGrotesk.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="bg-archival-grid min-h-screen antialiased">{children}</body>
+      <body className="bg-archival-grid min-h-screen antialiased">
+        <ToastProvider>{children}</ToastProvider>
+      </body>
     </html>
   );
 }

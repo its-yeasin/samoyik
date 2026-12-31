@@ -29,7 +29,7 @@ export async function POST(req: Request) {
 
     if (file.size > SERVER_UPLOAD_MAX_BYTES) {
       return jsonError(
-        'File exceeds the 4 MB fallback limit. Configure R2 CORS for direct large uploads.',
+        'File exceeds the 4 MB fallback limit. Configure storage CORS for direct large uploads.',
         413,
       );
     }

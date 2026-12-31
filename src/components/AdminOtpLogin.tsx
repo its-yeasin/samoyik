@@ -2,12 +2,12 @@
 
 import { ArrowLeft, KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { BrandMark } from './BrandMark';
+import { useToast } from './ToastProvider';
 
 export function AdminOtpLogin() {
-  const router = useRouter();
+  const toast = useToast();
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState('');
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
@@ -33,6 +33,14 @@ export function AdminOtpLogin() {
   }, [step]);
 
   async function requestOtp(targetEmail: string) {
+    const cleanEmail = targetEmail.trim();
+    if (!cleanEmail) {
+      const msg = 'Please enter your admin email address.';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
     setError(null);
     setInfo(null);
     setSubmitting(true);
@@ -40,7 +48,7 @@ export function AdminOtpLogin() {
       const res = await fetch('/api/admin/auth/request-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: targetEmail.trim() }),
+        body: JSON.stringify({ email: cleanEmail }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -49,18 +57,22 @@ export function AdminOtpLogin() {
         expiresMinutes?: number;
       };
       if (!res.ok) {
-        setError(data.error || 'Could not send verification code.');
+        const msg = data.error || 'Could not send verification code.';
+        setError(msg);
+        toast.error(msg);
         return;
       }
-      setEmail(data.email || targetEmail.trim());
+      setEmail(data.email || cleanEmail);
       setDigits(['', '', '', '', '', '']);
       setStep('code');
       setCooldown(data.cooldownSeconds ?? 30);
-      setInfo(
-        `A 6-digit code was sent via SMTP. It expires in ${data.expiresMinutes ?? 10} minutes.`,
-      );
+      const sentMsg = `A 6-digit code was sent to your email. It expires in ${data.expiresMinutes ?? 10} minutes.`;
+      setInfo(sentMsg);
+      toast.success('Verification code sent.');
     } catch {
-      setError('Network error while requesting OTP.');
+      const msg = 'Network error while requesting code.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -68,10 +80,19 @@ export function AdminOtpLogin() {
 
   async function handleEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     await requestOtp(email);
   }
 
   async function verifyCode(code: string) {
+    if (submitting) return;
+    if (code.length !== 6) {
+      const msg = 'Enter the full 6-digit verification code.';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
     try {
@@ -82,13 +103,18 @@ export function AdminOtpLogin() {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(data.error || 'Invalid verification code.');
+        const msg = data.error || 'Invalid verification code.';
+        setError(msg);
+        toast.error(msg);
+        setSubmitting(false);
         return;
       }
-      router.refresh();
+      toast.success('Verified. Opening admin console…');
+      window.location.assign('/admin');
     } catch {
-      setError('Network error while verifying code.');
-    } finally {
+      const msg = 'Network error while verifying code.';
+      setError(msg);
+      toast.error(msg);
       setSubmitting(false);
     }
   }
@@ -151,7 +177,7 @@ export function AdminOtpLogin() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-4 py-10">
       <div className="mb-6 flex items-center justify-between">
-        <BrandMark compact />
+        <BrandMark compact href="/" />
         <Link
           href="/"
           className="inline-flex items-center gap-1.5 border border-[#1E1D1B] bg-[#FDFBF7] px-2.5 py-1 font-mono text-[11px] font-bold text-[#141413] hover:bg-[#EFECE4]"
@@ -168,7 +194,7 @@ export function AdminOtpLogin() {
             <div>
               <h1 className="font-display text-base font-bold leading-none">Admin Console</h1>
               <p className="mt-1 font-mono text-[10px] tracking-widest text-[#B8B4AC] uppercase">
-                SMTP Email OTP Login
+                Email OTP Verification
               </p>
             </div>
           </div>
@@ -179,13 +205,13 @@ export function AdminOtpLogin() {
 
         <div className="p-6">
           {step === 'email' ? (
-            <form onSubmit={handleEmailSubmit}>
+            <form onSubmit={handleEmailSubmit} noValidate>
               <h2 className="font-display text-xl font-bold text-[#141413]">
                 Request one-time code
               </h2>
               <p className="mt-1.5 text-xs leading-relaxed text-[#5C5953]">
                 Enter an authorized administrator email address. We will send a 6-digit login code
-                through your configured SMTP server.
+                to unlock the console.
               </p>
 
               <div className="mt-5 space-y-1.5">
@@ -200,10 +226,12 @@ export function AdminOtpLogin() {
                   <input
                     id="admin-email"
                     type="email"
-                    required
                     autoComplete="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError(null);
+                    }}
                     placeholder="admin@example.com"
                     className="vault-input w-full py-2.5 pr-3.5 pl-10 text-sm font-medium placeholder:text-[#9A958B]"
                   />
@@ -243,6 +271,7 @@ export function AdminOtpLogin() {
                 e.preventDefault();
                 void verifyCode(fullCode);
               }}
+              noValidate
             >
               <h2 className="font-display text-xl font-bold text-[#141413]">
                 Enter 6-digit code
@@ -289,7 +318,7 @@ export function AdminOtpLogin() {
 
               <button
                 type="submit"
-                disabled={submitting || fullCode.length !== 6}
+                disabled={submitting}
                 className="vault-btn mt-5 flex w-full cursor-pointer items-center justify-center gap-2 bg-[#141413] px-4 py-3 font-display text-sm font-bold text-[#FDFBF7] hover:bg-[#E8491D]"
               >
                 {submitting ? (
@@ -329,6 +358,16 @@ export function AdminOtpLogin() {
             </form>
           )}
         </div>
+      </div>
+
+      <div className="mt-5 flex items-center justify-center gap-4 font-mono text-[11px] text-[#78746C]">
+        <Link href="/terms" className="hover:text-[#141413] hover:underline">
+          Terms of Service
+        </Link>
+        <span>·</span>
+        <Link href="/privacy" className="hover:text-[#141413] hover:underline">
+          Privacy Policy
+        </Link>
       </div>
     </main>
   );
